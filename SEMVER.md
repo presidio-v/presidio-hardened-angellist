@@ -39,6 +39,11 @@ The public API is:
    LaTeX-escaped and `xelatex` never runs with shell escape; and the advisor refresh never
    sends an amount, cap, valuation, mark, lead, fund vehicle or investor name.
 
+7. **The triage gate (0.9.0+)**: the `--gate` / `--gate-portfolio` flags, the triage keys of
+   the gate-config schema (`sectors.keywords`, `valuation.fees_*`, `urgency_patterns`,
+   `lead_aliases`, `lead_groups`), the `Scorecard.gate` / `gate_fail` / `not_a_deal` fields,
+   and the `Not a deal` and `Pass (gate)` tier labels.
+
 `SSRFError` is not currently listed in `__all__` but is public by the definition above —
 callers are expected to catch it, and it is importable from `presidio_angellist.hardening`.
 It will be added to `__all__` in a future minor; that addition is additive, not breaking.

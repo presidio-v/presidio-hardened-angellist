@@ -117,7 +117,8 @@ security defaults with no changes to their calling code.
 | **0.7.0** | Local/self-hosted LLM backend (OpenAI-compatible), SMTP deal notifications (`--notify`), exactly-once polling via a persisted `processed_messages` table |
 | **0.7.3** | Security release: SSRF guard on every redirect hop, bounded reads, owner-only store |
 | **0.8.0** | Quarterly portfolio digest (`angeltriage digest`): vintage + aggregate PDFs, gate retro-check, advisor refresh with payload minimisation, scheduled runs |
-| **0.9.0** _(planned)_ | Pluggable enrichment providers (Crunchbase/Harmonic), deal-queue export |
+| **0.9.0** | Decision gate in triage (`--gate`): hard sector/cap/fee checks cap the tier; non-deal emails skipped; intake fixes (#69) |
+| **0.10.0** _(planned)_ | Pluggable enrichment providers (Crunchbase/Harmonic), deal-queue export |
 | _superseded_ | (pre-pivot 0.2/0.3: `AsyncAngelListClient`, cert pinning, Pydantic models, pagination — dropped with the API client) |
 
 ---
@@ -597,6 +598,26 @@ generalises it.
   Portfolio Digest's J-curve
 - Tests extended (495 total; real-TeX tests skip without `xelatex`); ruff clean;
   version → 0.8.0
+
+### v0.9.0 — Decision gate in triage (2026-11-29)
+
+Driven by the first weeks of daily triage on real AngelList mail (#69): relayed
+messages and investor updates were scored as deals, the syndicate sender was taken as a
+founder, pipeline and TAM figures counted as ARR, and the written LP gate was applied
+only afterwards, by hand.
+
+- Non-deal classification (subject signals plus deal markers); non-deals are marked
+  processed, never saved, notified or sent to the LLM
+- Founder parsing with roles; sender and syndicate names excluded; relay sender is the lead
+- `Deal.arr` holds contracted/recognised ARR only; a stated seed label beats the revenue
+  heuristic
+- IMAP intake by UID, with `imap:<folder>;UIDVALIDITY=<v>;UID=<uid>` source references;
+  notifications carry Message-ID, subject and date
+- `--gate FILE` / `--gate-portfolio CSV` (`triage/gate.py`): sector (pitch text only),
+  cap (pre-money counted as pre + round; no stated basis is `open`) and fees are hard
+  checks capping the tier at `Pass (gate)`; per-lead limit and urgency are shown only;
+  bad config fails closed (exit 2)
+- Tests extended; ruff clean; version → 0.9.0
 
 ## SDLC
 
