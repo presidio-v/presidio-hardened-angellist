@@ -45,6 +45,13 @@ class Deal:
     source: str | None = None  # email subject / file name
     raw_text: str | None = None
     extraction_method: str = "deterministic"  # "deterministic" | "llm"
+    arr: float | None = None  # USD; contracted/recognised ARR only, never pipeline
+    cap_basis: str | None = None  # "pre" | "post" | None (not stated)
+    message_id: str | None = None  # RFC 5322 Message-ID of the source email
+    subject: str | None = None  # subject of the source email
+    received: str | None = None  # Date header of the source email
+    sender: str | None = None  # display name of the sender ("<Name> via AngelList" -> Name)
+    not_a_deal: str | None = None  # reason, when the email is not a deal invite
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -76,6 +83,12 @@ class Scorecard:
     # Set when the deal looks outside the pre-seed/seed scope the rubric targets,
     # in which case the composite/tier are only indicative.
     scope_note: str | None = None
+    # Gate verdicts (check -> (yes|open|no, reason)) when a gate config is loaded.
+    gate: dict[str, tuple[str, str]] = field(default_factory=dict)
+    # Set when a hard gate check says no; caps the tier at "Pass (gate)".
+    gate_fail: str | None = None
+    # Set when the source email is not a deal invite (relay message, update...).
+    not_a_deal: str | None = None
 
     @property
     def composite(self) -> float:
@@ -90,6 +103,10 @@ class Scorecard:
 
     @property
     def tier(self) -> str:
+        if self.not_a_deal:
+            return "Not a deal"
+        if self.gate_fail:
+            return "Pass (gate)"
         if self.scope_note:
             return "Out of scope"
         score = self.composite
@@ -103,6 +120,9 @@ class Scorecard:
             "composite": self.composite,
             "tier": self.tier,
             "scope_note": self.scope_note,
+            "gate": {k: list(v) for k, v in self.gate.items()},
+            "gate_fail": self.gate_fail,
+            "not_a_deal": self.not_a_deal,
             "dimensions": [asdict(d) for d in self.dimensions],
             "risk_flags": list(self.risk_flags),
         }
@@ -115,6 +135,11 @@ class TriageResult:
     deal: Deal
     scorecard: Scorecard
     memo: str | None = None
+
+    @property
+    def is_deal(self) -> bool:
+        """False when the source email was classified as not a deal invite."""
+        return not self.deal.not_a_deal
 
     def to_dict(self) -> dict[str, Any]:
         return {

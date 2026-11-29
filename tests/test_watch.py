@@ -35,6 +35,16 @@ class FakeIMAP:
     def fetch(self, num, spec):
         return ("OK", [(b"hdr", self.messages[int(num) - 1]), b")"])
 
+    def uid(self, command, *args):
+        if command == "SEARCH":
+            return self.search(*args)
+        if command == "FETCH":
+            return self.fetch(*args)
+        raise AssertionError(f"unexpected UID command {command}")
+
+    def response(self, code):
+        return (code, [b"42"] if code == "UIDVALIDITY" else [None])
+
     def close(self):
         pass
 

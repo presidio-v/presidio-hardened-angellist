@@ -63,6 +63,16 @@ class FakeIMAP:
         header = f"{int(num)} (RFC822 {{{len(body)}}}".encode()
         return ("OK", [(header, body), b")"])
 
+    def uid(self, command, *args):
+        if command == "SEARCH":
+            return self.search(*args)
+        if command == "FETCH":
+            return self.fetch(*args)
+        raise AssertionError(f"unexpected UID command {command}")
+
+    def response(self, code):
+        return (code, [b"42"] if code == "UIDVALIDITY" else [None])
+
     def close(self):
         self.closed = True
 
@@ -245,7 +255,7 @@ class TestTriageImap:
         results = triage_imap(_cfg(), connection_factory=lambda: FakeIMAP([RAW]))
         assert len(results) == 1
         assert results[0].deal.company == "Nimbus Robotics"
-        assert results[0].deal.source == "imap:1"
+        assert results[0].deal.source == "imap:INBOX;UIDVALIDITY=42;UID=1"
 
 
 class TestImapConfigSecrecy:

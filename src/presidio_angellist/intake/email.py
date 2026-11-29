@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from email import message_from_bytes, message_from_string, policy
 from email.message import EmailMessage, Message
+from email.utils import parseaddr
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -58,6 +59,12 @@ def read_email(source: str | bytes | Path) -> tuple[str, str]:
       - raw RFC822 bytes/text, or
       - plain pasted email text (no headers).
     """
+    subject, body, _ = _read_message(source)
+    return subject, body
+
+
+def _read_message(source: str | bytes | Path) -> tuple[str, str, dict[str, str]]:
+    """Like :func:`read_email`, plus the ``From``/``Message-ID``/``Date`` headers."""
     msg: Message | None = None
 
     if isinstance(source, Path) or (
@@ -74,11 +81,19 @@ def read_email(source: str | bytes | Path) -> tuple[str, str]:
     if msg is None:
         # Treat as plain pasted text.
         subject = _first_line_subject(str(source))
-        return subject, _normalize(str(source))
+        return subject, _normalize(str(source)), {}
 
     subject = str(msg.get("Subject", "") or "")
     body = _extract_body(msg)
-    return subject, _normalize(body)
+    headers: dict[str, str] = {}
+    for name in ("From", "Message-ID", "Date"):
+        try:
+            value = msg.get(name)
+        except (ValueError, TypeError, IndexError):  # malformed header: skip it
+            value = None
+        if value:
+            headers[name] = str(value).strip()
+    return subject, _normalize(body), headers
 
 
 def _first_line_subject(text: str) -> str:
@@ -233,16 +248,23 @@ def parse_email(
     source_name: str | None = None,
 ) -> Deal:
     """Parse an email source into a :class:`Deal` using deterministic heuristics."""
-    subject, body = read_email(source)
+    subject, body, headers = _read_message(source)
     text = f"{subject}\n{body}".strip()
+    sender = sender_name(headers.get("From"))
 
     deal = Deal(
         company=_extract_company(subject, body),
         source=source_name or (subject[:120] or None),
         raw_text=text,
+        message_id=headers.get("Message-ID"),
+        subject=subject[:300] or None,
+        received=headers.get("Date"),
+        sender=sender,
     )
+    deal.not_a_deal = classify_non_deal(subject, body)
 
     deal.valuation_cap = _money_near(text, ("cap", "valuation", "post-money", "pre-money"))
+    deal.cap_basis = _cap_basis(text, deal.valuation_cap)
     deal.round_size = _money_near(text, ("raising", "round", "target", "total round"))
     deal.allocation = _money_near(text, ("allocation", "allocated", "carve", "syndicate"))
 
@@ -255,14 +277,171 @@ def parse_email(
         instrument = inst_m.group(1)
         deal.instrument = "SAFE" if instrument.lower() == "safe" else instrument.lower()
 
-    deal.lead = _extract_lead(subject, body)
+    # On a relay the sender is the syndicate lead; "led by" in the body is
+    # usually the round's lead investor, which says nothing about the syndicate.
+    deal.lead = _relay_lead(headers.get("From")) or _extract_lead(subject, body)
     deal.deadline = _extract_deadline(text)
     deal.one_liner = _extract_one_liner(body, deal.company)
     deal.links = _extract_links(text)
     deal.website = _pick_website(deal.links)
-    deal.founders = _extract_founders(text)
+    deal.founders = _extract_founders(
+        text, exclude=_non_founder_names(sender, body), company=deal.company
+    )
+    deal.arr = extract_arr(text)
 
     return deal
+
+
+# --- sender, relay and non-deal detection -----------------------------------
+
+_VIA_RE = re.compile(r"\s+via\s+angellist\s*$", re.IGNORECASE)
+
+
+def sender_name(from_header: str | None) -> str | None:
+    """Display name of the sender, without a trailing "via AngelList"."""
+    if not from_header:
+        return None
+    name = parseaddr(from_header)[0].strip().strip('"')
+    name = _VIA_RE.sub("", name).strip()
+    return name or None
+
+
+def _relay_lead(from_header: str | None) -> str | None:
+    """On an AngelList relay ("<Name> via AngelList"), the sender is the syndicate lead."""
+    if not from_header:
+        return None
+    raw = parseaddr(from_header)[0]
+    if not _VIA_RE.search(raw):
+        return None
+    return sender_name(from_header)
+
+
+_SYNDICATE_NAME_RE = re.compile(r"\b([A-Z][\w&.-]*(?:\s+[A-Z][\w&.-]*){0,3})['’]s?\s+Syndicate\b")
+
+
+def _non_founder_names(sender: str | None, body: str) -> set[str]:
+    """Names that are never founder candidates: the sender and syndicate names."""
+    names = {m.group(1).strip() for m in _SYNDICATE_NAME_RE.finditer(body)}
+    if sender:
+        names.add(sender)
+    return {n.casefold() for n in names}
+
+
+# Subjects of AngelList mail that is not a deal invite.
+_NON_DEAL_SUBJECTS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"^(?:(?:re|fwd?)\s*:\s*)*new message from\b", re.I), "relay message"),
+    (
+        re.compile(
+            r"\b(?:lp|investor|quarterly|annual|monthly|weekly|portfolio)\s+update\b", re.I
+        ),
+        "investor update",
+    ),
+    (re.compile(r"\bnewsletter\b", re.I), "newsletter"),
+    (re.compile(r"\bdeal has finali[sz]ed\b|\bview final documents\b", re.I), "closing notice"),
+)
+# Markers that only a deal invite carries: the AngelList deal-room link, the deal
+# buttons, or stated round terms. Any one of them keeps the message a deal.
+_DEAL_MARKERS = re.compile(
+    r"/l/dr/|\bview deal\b|\bpass on deal\b"
+    r"|\$\s?[\d.,]+\s*[kmb]?\s*(?:pre|post)(?:[\s-]money)?\b"
+    r"|\b(?:pre|post)[\s-]money(?:\s+valuation)?(?:\s+(?:of|at))?\s*\$"
+    r"|\bvaluation\s+cap\b",
+    re.IGNORECASE,
+)
+
+
+def classify_non_deal(subject: str, body: str) -> str | None:
+    """
+    Return why a message is not a deal invite, or ``None`` when it may be one.
+
+    Only messages with an explicit non-deal subject (a relayed message, an
+    investor update, a newsletter, a closing notice) are rejected, and only when
+    they carry none of the deal markers. Everything else stays a deal, so a
+    plain forwarded invite is never dropped.
+    """
+    for pattern, reason in _NON_DEAL_SUBJECTS:
+        if pattern.search(subject or ""):
+            if _DEAL_MARKERS.search(f"{subject}\n{body}"):
+                return None
+            return reason
+    return None
+
+
+# --- ARR and cap basis --------------------------------------------------------
+
+# A figure counts as ARR only when "ARR"/"revenue"/"MRR" follows (or directly
+# precedes) it; pipeline, LOI, TAM and projected figures are not revenue.
+_ARR_AFTER_RE = re.compile(
+    r"\$\s*([\d][\d,]*(?:\.\d+)?)\s*([kKmMbB]|thousand|million|billion)?\+?"
+    r"((?:\s+[\w-]+){0,3}?)\s+(arr|mrr|revenue|revenues)\b(\s+pipeline)?",
+    re.IGNORECASE,
+)
+_ARR_BEFORE_RE = re.compile(
+    r"\b(arr|revenue|mrr)\s*(?:of|:|at)?\s*\$\s*([\d][\d,]*(?:\.\d+)?)\s*"
+    r"([kKmMbB]|thousand|million|billion)?",
+    re.IGNORECASE,
+)
+_NOT_REVENUE = re.compile(
+    r"\b(pipeline|loi|lois|tam|sam|som|market|potential|project\w*|proj\b|forecast\w*|"
+    r"target\w*|expect\w*|addressable|plan\w*|by\s+eo\w*)",
+    re.IGNORECASE,
+)
+_CONTRACTED = re.compile(
+    r"\b(contracted|recognized|recognised|current|live|run[\s-]?rate)\b", re.I
+)
+
+
+def extract_arr(text: str) -> float | None:
+    """
+    Contracted or recognised ARR in USD, or ``None``.
+
+    Figures qualified as pipeline, LOI, TAM, projected or target are skipped.
+    When several figures remain, an explicitly contracted/recognised one wins,
+    otherwise the smallest (the conservative reading).
+    """
+    found: list[tuple[bool, float]] = []
+    for m in _ARR_AFTER_RE.finditer(text):
+        qualifier = m.group(3) or ""
+        if m.group(5) or _NOT_REVENUE.search(qualifier):
+            continue
+        head = text[max(0, m.start() - 20) : m.start()]
+        tail = text[m.end() : m.end() + 12]
+        if _NOT_REVENUE.search(head) or _NOT_REVENUE.match(tail.strip()):
+            continue
+        value = parse_money(m.group(1), m.group(2))
+        if value:
+            found.append((bool(_CONTRACTED.search(qualifier)), value))
+    for m in _ARR_BEFORE_RE.finditer(text):
+        head = text[max(0, m.start() - 20) : m.start()]
+        if _NOT_REVENUE.search(head):
+            continue
+        value = parse_money(m.group(2), m.group(3))
+        if value:
+            found.append((bool(_CONTRACTED.search(head)), value))
+    if not found:
+        return None
+    contracted = [v for c, v in found if c]
+    return max(contracted) if contracted else min(v for _, v in found)
+
+
+_PRE_RE = re.compile(r"\bpre(?:[\s-]?money|[\s-]val(?:uation)?\.?)?\b(?!-?seed)", re.I)
+_POST_RE = re.compile(r"\bpost(?:[\s-]?money)?\b", re.I)
+
+
+def _cap_basis(text: str, cap: float | None) -> str | None:
+    """Whether the extracted cap is stated as pre- or post-money (``None`` = not stated)."""
+    if cap is None:
+        return None
+    for m in _MONEY_RE.finditer(text):
+        amount = parse_money(m.group(1), m.group(2))
+        if amount is None or abs(amount - cap) > 1:
+            continue
+        window = text[max(0, m.start() - 25) : m.end() + 25]
+        if _POST_RE.search(window):
+            return "post"
+        if _PRE_RE.search(window):
+            return "pre"
+    return None
 
 
 def _extract_company(subject: str, body: str) -> str:
@@ -315,12 +494,21 @@ _COMPANY_BODY_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 
+# Sentence starters that the "<Name> is/are ..." patterns would take for a name.
+_NOT_COMPANY = frozenset(
+    {
+        "there", "this", "that", "these", "those", "it", "we", "our", "you", "your",
+        "they", "their", "he", "she", "here", "what", "which", "who", "today", "now",
+        "the", "a", "an", "i", "my", "everyone", "everything",
+    }
+)  # fmt: skip
+
+
 def _company_from_body(body: str) -> str | None:
     for pattern in _COMPANY_BODY_PATTERNS:
-        m = pattern.search(body)
-        if m:
+        for m in pattern.finditer(body):
             name = m.group(1).strip(" .,-")
-            if name:
+            if name and name.split()[0].casefold() not in _NOT_COMPANY:
                 return name
     return None
 
@@ -406,17 +594,61 @@ def _pick_website(links: list[str]) -> str | None:
     return None
 
 
-def _extract_founders(text: str) -> list[Founder]:
+# A founder role: "Co-Founder & CEO", "Founder/CTO", "CEO". Case-insensitive.
+_ROLE = (
+    r"(?i:(?:co-?)?founder(?:\s*(?:&|and|/|,)\s*"
+    r"(?:ceo|cto|coo|cpo|cso|president|chief\s+\w+\s+officer))?|ceo|cto)"
+)
+# "Jane Doe (Co-Founder & CEO)", "Jane Doe, Co-Founder & CEO", "Jane Doe - CEO".
+_NAME_THEN_ROLE = re.compile(
+    rf"({_NAME})\s*(?:\(|,|\s[-–—]\s)\s*(?:the\s+)?({_ROLE})\b([^()\n,;]{{0,40}})"
+)
+# "Co-Founder & CEO Jane Doe", "founder: Jane Doe".
+_ROLE_THEN_NAME = re.compile(rf"({_ROLE})(?:[:\s,]+|\s+(?:is\s+)?)({_NAME})")
+_OF_OTHER = re.compile(r"\b(?:of|at)\s+(.{1,30})", re.IGNORECASE)
+
+
+def _elsewhere(tail: str, company: str | None) -> bool:
+    """True when the role is "... of/at <another company>"."""
+    m = _OF_OTHER.search(tail or "")
+    if not m:
+        return False
+    return not (company and company.casefold() in m.group(1).casefold())
+
+
+_ROLE_WORD = re.compile(r"^(?:co-?founder|founder|ceo|cto|coo|cpo|cso)$", re.IGNORECASE)
+
+
+def _extract_founders(
+    text: str,
+    exclude: set[str] | frozenset[str] = frozenset(),
+    company: str | None = None,
+) -> list[Founder]:
+    """
+    Founders named in the text, with their role when it is stated.
+
+    ``exclude`` holds casefolded names that are never founders (the sender, the
+    syndicate): an invite's header block names them next to founder words.
+    """
+    found: list[tuple[int, str, str]] = []
+    for m in _NAME_THEN_ROLE.finditer(text):
+        if _elsewhere(m.group(3), company):
+            continue  # "Jane Doe (co-founder and CEO of Box)": an investor, not a founder
+        found.append((m.start(), m.group(1), m.group(2)))
+    for m in _ROLE_THEN_NAME.finditer(text):
+        found.append((m.start(2), m.group(2), m.group(1)))
     founders: list[Founder] = []
-    # Keyword is case-insensitive; the name itself must stay case-sensitive
-    # (otherwise IGNORECASE lets [A-Z] match a following lowercase word).
-    for m in re.finditer(
-        rf"(?i:co-?founder|founder|ceo|cto)[:\s,]+({_NAME})",
-        text,
-    ):
-        name = m.group(1).strip()
-        if " " in name and name not in {f.name for f in founders}:
-            founders.append(Founder(name=name))
+    seen: set[str] = set()
+    for _, raw_name, raw_role in sorted(found):
+        words = raw_name.split()
+        while words and _ROLE_WORD.match(words[0]):
+            words.pop(0)  # "Co-founder Jane Doe" -> "Jane Doe"
+        name = " ".join(words)
+        key = name.casefold()
+        if " " not in name or key in seen or key in exclude:
+            continue
+        seen.add(key)
+        founders.append(Founder(name=name, role=_MULTISPACE_RE.sub(" ", raw_role.strip())))
     return founders
 
 

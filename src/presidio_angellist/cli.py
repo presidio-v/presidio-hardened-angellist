@@ -29,11 +29,13 @@ from typing import TYPE_CHECKING
 
 from presidio_angellist import __version__
 from presidio_angellist.config import WeightsConfigError, load_rubric_config, load_weights
+from presidio_angellist.digest.gate import GateConfigError
 from presidio_angellist.intake.imap import ImapError, imap_config_from_env
 from presidio_angellist.llm import LLMClient
 from presidio_angellist.pipeline import triage_csv, triage_email, triage_imap
 from presidio_angellist.rubric_config import RubricConfig
 from presidio_angellist.store import STATUSES, DealStore, DealStoreError, default_db_path
+from presidio_angellist.triage.gate import TriageGate, gate_lines, load_triage_gate
 from presidio_angellist.watch import PollResult, watch
 
 if TYPE_CHECKING:
@@ -68,6 +70,19 @@ def _build_parser() -> argparse.ArgumentParser:
         "risk_penalty). Mutually exclusive with --weights.",
     )
     p.add_argument("--model", default=None, help="Override the Claude model id.")
+    p.add_argument(
+        "--gate",
+        metavar="FILE",
+        default=None,
+        help="LP decision-gate config JSON (same file as the digest's gate_config). Adds "
+        "gate verdicts; a hard no caps the tier at 'Pass (gate)'.",
+    )
+    p.add_argument(
+        "--gate-portfolio",
+        metavar="CSV",
+        default=None,
+        help="AngelList investments export, for the gate's per-lead limit (needs --gate).",
+    )
     # IMAP intake (credentials via IMAP_* env vars, never the command line)
     p.add_argument(
         "--imap",
@@ -254,8 +269,25 @@ def _imap_config(args: argparse.Namespace):  # noqa: ANN202 - returns ImapConfig
 # ---------------------------------------------------------------------------
 
 
+def _load_gate(args: argparse.Namespace) -> tuple[TriageGate | None, int]:
+    """Return (gate, errcode). errcode 0 = ok; 2 = error already reported."""
+    if args.gate_portfolio and not args.gate:
+        print("angeltriage: --gate-portfolio requires --gate", file=sys.stderr)
+        return None, 2
+    if not args.gate:
+        return None, 0
+    try:
+        return load_triage_gate(args.gate, args.gate_portfolio), 0
+    except (GateConfigError, OSError, ValueError) as exc:
+        print(f"angeltriage: gate: {exc}", file=sys.stderr)
+        return None, 2
+
+
 def _run_triage(args: argparse.Namespace) -> int:
     config, rc = _resolve_config(args)
+    if rc:
+        return rc
+    gate, rc = _load_gate(args)
     if rc:
         return rc
     if args.notify and not args.save:
@@ -278,6 +310,7 @@ def _run_triage(args: argparse.Namespace) -> int:
                     memo=args.memo,
                     llm=llm,
                     config=config,
+                    gate=gate,
                 )
             )
             continue
@@ -289,7 +322,9 @@ def _run_triage(args: argparse.Namespace) -> int:
 
         if source.suffix.lower() == ".csv":
             results.extend(
-                triage_csv(source, enrich=args.enrich, memo=args.memo, llm=llm, config=config)
+                triage_csv(
+                    source, enrich=args.enrich, memo=args.memo, llm=llm, config=config, gate=gate
+                )
             )
         else:
             results.append(
@@ -300,11 +335,12 @@ def _run_triage(args: argparse.Namespace) -> int:
                     memo=args.memo,
                     llm=llm,
                     config=config,
+                    gate=gate,
                 )
             )
 
     if args.imap:
-        rc = _fetch_imap_into(results, args, llm, config)
+        rc = _fetch_imap_into(results, args, llm, config, gate)
         if rc != 0:
             return rc
 
@@ -334,11 +370,14 @@ def _fetch_imap_into(
     args: argparse.Namespace,
     llm: LLMClient | None,
     config: RubricConfig | None,
+    gate: TriageGate | None = None,
 ) -> int:
     try:
         imap_cfg = _imap_config(args)
         results.extend(
-            triage_imap(imap_cfg, enrich=args.enrich, memo=args.memo, llm=llm, config=config)
+            triage_imap(
+                imap_cfg, enrich=args.enrich, memo=args.memo, llm=llm, config=config, gate=gate
+            )
         )
     except ImapError as exc:
         print(f"angeltriage: {exc}", file=sys.stderr)
@@ -353,6 +392,9 @@ def _fetch_imap_into(
 
 def _run_watch(args: argparse.Namespace) -> int:
     config, rc = _resolve_config(args)
+    if rc:
+        return rc
+    gate, rc = _load_gate(args)
     if rc:
         return rc
     llm = _make_llm(args)
@@ -378,6 +420,8 @@ def _run_watch(args: argparse.Namespace) -> int:
         print(f"[{ts}] poll {n}: fetched {res.fetched}, new {res.new_saved}")
         for r in res.results:
             print(f"    + {r.deal.company}  [{r.scorecard.tier} · {r.scorecard.composite}]")
+        for r in res.skipped:
+            print(f"    - not a deal ({r.deal.not_a_deal}): {(r.deal.subject or '')[:80]}")
         if args.notify and res.new_results and _send_notifications(res.new_results) != 0:
             notify_failed = True
 
@@ -396,6 +440,7 @@ def _run_watch(args: argparse.Namespace) -> int:
                 enrich=args.enrich,
                 memo=args.memo,
                 persist_processed=True,
+                gate=gate,
                 on_cycle=on_cycle,
                 on_error=on_error,
             )
@@ -412,14 +457,17 @@ def _save_results(
 ) -> tuple[str, list[TriageResult]]:
     db_path = _db_path(args)
     new_results: list[TriageResult] = []
+    deals = [r for r in results if r.is_deal]
     with DealStore(db_path) as store:
-        for r in results:
+        for r in deals:
             _, is_new = store.save(r)
             if is_new:
                 new_results.append(r)
     new_count = len(new_results)
-    updated = len(results) - new_count
-    note = f"Saved {len(results)} deal(s) to {db_path} ({new_count} new, {updated} updated)."
+    updated = len(deals) - new_count
+    note = f"Saved {len(deals)} deal(s) to {db_path} ({new_count} new, {updated} updated)."
+    if len(deals) != len(results):
+        note += f" Skipped {len(results) - len(deals)} message(s) that are not deal invites."
     return note, new_results
 
 
@@ -455,6 +503,8 @@ def _render(results: list[TriageResult]) -> str:
 def _render_one(result: TriageResult) -> str:
     deal = result.deal
     sc = result.scorecard
+    if not result.is_deal:
+        return f"{deal.subject or deal.company}  [Not a deal: {deal.not_a_deal}]"
     lines = [
         f"{deal.company}  [{sc.tier} · {sc.composite}/100]",
     ]
@@ -481,6 +531,9 @@ def _render_one(result: TriageResult) -> str:
         lines.append("  Risk flags:")
         for flag in sc.risk_flags:
             lines.append(f"    ⚠ {flag}")
+    if sc.gate:
+        lines.append("  Gate:")
+        lines.extend(f"    {line}" for line in gate_lines(sc))
     if deal.extraction_method == "llm":
         lines.append("  (fields extracted via LLM fallback)")
     if result.memo:

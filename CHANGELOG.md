@@ -11,7 +11,35 @@ Entries before `v0.6.0` are reconstructed from the git history and release tags;
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **Decision gate in triage** (`--gate FILE`, `--gate-portfolio CSV`,
+  `presidio_angellist.triage.gate`). Reads the digest's gate config and shows
+  verdicts next to the rubric score: avoid-list sector, cap ceiling with pre-money
+  counted as pre + round, and fee/carry ceiling are hard checks that cap the tier
+  at `Pass (gate)`; the per-lead limit (lead aliases and groups applied) and the
+  urgency patterns are shown without capping it. New optional config keys:
+  `sectors.keywords`, `valuation.fees_*`, `urgency_patterns`, `lead_aliases`,
+  `lead_groups`. Unknown facts are `open`, never a silent yes (#69).
+
+### Fixed
+
+- **Relayed messages and investor updates are no longer triaged as deals.** A
+  "New message from ..." relay, an LP/investor update, a newsletter or a closing
+  notice without deal markers is skipped (logged, marked processed, never saved
+  or notified), and no LLM, web or memo call is made for it. Sentence starters
+  ("There are ...") are no longer taken as company names (#69).
+- **The syndicate sender is no longer taken as a founder, and co-founders are
+  found.** "<Name> via AngelList" and "<Name>'s Syndicate" are never founder
+  candidates; "Jane Doe (Co-Founder & CEO)" style names are parsed with their
+  role; investors described as "co-founder of <another company>" are skipped. On
+  a relay the sender is the lead (#69).
+- **Pipeline, LOI and TAM figures no longer count as ARR.** `Deal.arr` holds
+  contracted/recognised ARR only, and a stated pre-seed/seed label beats the
+  revenue heuristic, so a seed round is no longer marked growth-stage (#69).
+- **Traceable sources.** IMAP intake fetches by UID (not sequence number) and
+  records UIDVALIDITY; the source reads `imap:<folder>;UIDVALIDITY=<v>;UID=<uid>`,
+  and the notification adds the invite's subject, date and `Message-ID` (#69).
 
 ## [0.8.0] — 2026-11-28
 
