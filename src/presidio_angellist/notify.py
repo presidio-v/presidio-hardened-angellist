@@ -112,6 +112,11 @@ def _format_subject(result: TriageResult) -> str:
     return f"[angeltriage] New deal: {result.deal.company} — {sc.tier} · {sc.composite}/100"
 
 
+def _one_line(text: str) -> str:
+    """Collapse whitespace: header values from the invite go into the body as one line."""
+    return " ".join(text.split())
+
+
 def _format_body(result: TriageResult) -> str:
     deal = result.deal
     sc = result.scorecard
@@ -140,11 +145,21 @@ def _format_body(result: TriageResult) -> str:
         lines.append("Risk flags:")
         for flag in sc.risk_flags:
             lines.append(f"  ⚠ {flag}")
+    if sc.gate:
+        from presidio_angellist.triage.gate import gate_lines
+
+        lines.append("Gate:")
+        lines.extend(f"  {line}" for line in gate_lines(sc))
     if deal.website:
         lines.append("")
         lines.append(f"Website: {deal.website}")
+    if deal.subject:
+        sent = f" ({deal.received})" if deal.received else ""
+        lines.append(f"Invite: {_one_line(deal.subject)}{sent}")
     if deal.source:
         lines.append(f"Source: {deal.source}")
+    if deal.message_id:
+        lines.append(f"Message-ID: {_one_line(deal.message_id)}")
     if result.memo:
         lines.append("")
         lines.append("-" * 60)

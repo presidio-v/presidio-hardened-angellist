@@ -7,23 +7,82 @@
     "standard_ticket_usd": 2500
   },
   "stage": {
-    "allowed": ["pre-seed", "seed"],
-    "aliases": {"preseed": "pre-seed", "pre seed": "pre-seed", "seed+": "seed", "seed plus": "seed"},
-    "max_round_size_usd": {"pre-seed": 4000000, "seed": 10000000}
+    "allowed": [
+      "pre-seed",
+      "seed"
+    ],
+    "aliases": {
+      "preseed": "pre-seed",
+      "pre seed": "pre-seed",
+      "seed+": "seed",
+      "seed plus": "seed"
+    },
+    "max_round_size_usd": {
+      "pre-seed": 4000000,
+      "seed": 10000000
+    }
   },
   "valuation": {
     "_comment": "A cap at or below cap_yes_max_usd passes; above cap_no_above_usd fails; between is open. Post-money; a pre-money cap counts as pre + round.",
     "cap_yes_max_usd": 12000000,
-    "cap_no_above_usd": 25000000
+    "cap_no_above_usd": 25000000,
+    "fees_yes_max_pct": 3,
+    "fees_no_above_pct": 8,
+    "standard_carry_max_pct": 20
   },
   "sectors": {
-    "on_thesis": ["security_software", "energy", "aerospace"],
-    "avoid": ["crypto", "real_estate"],
-    "labels": {"security_software": "Security software", "energy": "Energy", "aerospace": "Aerospace"}
+    "on_thesis": [
+      "security_software",
+      "energy",
+      "aerospace"
+    ],
+    "avoid": [
+      "crypto",
+      "real_estate"
+    ],
+    "labels": {
+      "security_software": "Security software",
+      "energy": "Energy",
+      "aerospace": "Aerospace"
+    },
+    "keywords": {
+      "_comment": "Triage only (`angeltriage --gate`): words that place a live deal in a bucket. Matched in the subject, one-liner and top of the invite.",
+      "security_software": [
+        "cybersecurity",
+        "identity",
+        "secure communications"
+      ],
+      "energy": [
+        "energy storage",
+        "grid",
+        "fusion"
+      ],
+      "aerospace": [
+        "satellite",
+        "launch vehicle",
+        "aerospace"
+      ],
+      "crypto": [
+        "crypto",
+        "blockchain",
+        "web3",
+        "defi"
+      ],
+      "real_estate": [
+        "real estate",
+        "proptech"
+      ]
+    }
   },
   "top_three_leads": {
-    "Example Syndicate": {"multiple": 3.0, "qualified": false},
-    "Sample Capital": {"multiple": 2.0, "qualified": true}
+    "Example Syndicate": {
+      "multiple": 3.0,
+      "qualified": false
+    },
+    "Sample Capital": {
+      "multiple": 2.0,
+      "qualified": true
+    }
   },
   "position_sectors": {
     "_comment": "Thesis bucket by company name, for companies whose CSV 'Market' is too coarse.",
@@ -37,5 +96,22 @@
     "Aerospace": "aerospace",
     "Blockchain / Crypto": "crypto",
     "Real Estate": "real_estate"
+  },
+  "urgency_patterns": [
+    "\\blast\\s+call\\b",
+    "\\bfinal\\s+call\\b",
+    "\\$\\s?\\d[\\d,.]*\\s?[kK]\\s+left\\b",
+    "\\bclosing\\s+(?:tomorrow|tonight|today)\\b"
+  ],
+  "lead_aliases": {
+    "_comment": "Triage only: the person who sends an invite -> the lead name in the investments export.",
+    "Jane Example": "Example Syndicate"
+  },
+  "lead_groups": {
+    "_comment": "Leads that count as one lead for the per-lead limit.",
+    "Example group": [
+      "Example Syndicate",
+      "Example Syndicate II"
+    ]
   }
 }

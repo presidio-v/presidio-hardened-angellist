@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from presidio_angellist.models import TriageResult
     from presidio_angellist.rubric_config import RubricConfig
     from presidio_angellist.store import DealStore
+    from presidio_angellist.triage.gate import TriageGate
 
 _log = logging.getLogger("presidio_angellist")
 
@@ -44,6 +45,7 @@ class PollResult:
     new_saved: int = 0  # of those, how many were new to the store
     results: list[TriageResult] = field(default_factory=list)
     new_results: list[TriageResult] = field(default_factory=list)  # the new_saved subset
+    skipped: list[TriageResult] = field(default_factory=list)  # not deal invites; not saved
 
 
 def message_identity(raw: bytes) -> str:
@@ -69,6 +71,7 @@ def poll_once(
     memo: bool = False,
     persist_processed: bool = False,
     connection_factory: Callable[[], Any] | None = None,
+    gate: TriageGate | None = None,
 ) -> PollResult:
     """Run one fetch → triage (new-only) → save cycle. Mutates ``seen``.
 
@@ -88,12 +91,20 @@ def poll_once(
         seen.add(ident)
         triaged = triage_email(
             msg.raw,
-            source_name=f"imap:{msg.uid}",
+            source_name=msg.reference,
             enrich=enrich,
             memo=memo,
             llm=llm,
             config=config,
+            gate=gate,
         )
+        if not triaged.is_deal:
+            # Relayed messages, investor updates, newsletters: record that the
+            # message was handled, but never save or notify it as a deal.
+            if persist_processed:
+                store.mark_processed(ident)
+            result.skipped.append(triaged)
+            continue
         _, is_new = store.save(triaged)
         if persist_processed:
             store.mark_processed(ident)
@@ -121,6 +132,7 @@ def watch(
     memo: bool = False,
     persist_processed: bool = False,
     connection_factory: Callable[[], Any] | None = None,
+    gate: TriageGate | None = None,
 ) -> int:
     """
     Poll the mailbox every ``interval`` seconds, triaging new deals into ``store``.
@@ -148,6 +160,7 @@ def watch(
                     memo=memo,
                     persist_processed=persist_processed,
                     connection_factory=connection_factory,
+                    gate=gate,
                 )
             except ImapError as exc:
                 if cycle == 1:

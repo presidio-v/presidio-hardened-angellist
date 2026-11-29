@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 
-from presidio_angellist.intake.email import parse_money
+from presidio_angellist.intake.email import extract_arr
 from presidio_angellist.models import Deal, DimensionScore, Scorecard
 from presidio_angellist.rubric_config import DEFAULT_CAP_CEILINGS, DEFAULT_WEIGHTS, RubricConfig
 
@@ -23,12 +23,12 @@ __all__ = ["DEFAULT_WEIGHTS", "score_deal", "detect_stage_scope"]
 # score is presented as indicative rather than authoritative.
 _GROWTH_ARR_USD = 5_000_000  # ARR/revenue at/above this reads as growth-stage
 _LARGE_ROUND_USD = 15_000_000  # round size clearly above a typical seed
+_EARLY_STAGES = frozenset({"pre-seed", "seed"})
 _LATER_STAGE_RE = re.compile(r"series[\s-]+[a-d]\b", re.IGNORECASE)
 _PRICED_ROUND_RE = re.compile(
     r"\b(venture round|series[\s-]+[a-d]|priced round|growth round|growth equity)\b",
     re.IGNORECASE,
 )
-_MONEY_RE = re.compile(r"\$\s*([\d][\d,]*(?:\.\d+)?)\s*([kKmMbB]|thousand|million|billion)?")
 
 _TRACTION_KEYWORDS = (
     "revenue",
@@ -115,8 +115,12 @@ def detect_stage_scope(deal: Deal) -> str | None:
     if deal.stage and _LATER_STAGE_RE.search(deal.stage):
         reasons.append(f"stage {deal.stage}")
 
-    arr = _max_money_near(text, ("arr", "revenue", "mrr"))
-    big_arr = arr is not None and arr >= _GROWTH_ARR_USD
+    # Contracted/recognised ARR only (pipeline, LOI and TAM figures are not
+    # revenue). A pre-seed/seed label stated in the invite beats the revenue
+    # heuristic: the operator's stage label is a fact, ARR size is a guess.
+    arr = deal.arr if deal.arr is not None else extract_arr(text)
+    early_label = deal.stage in _EARLY_STAGES
+    big_arr = arr is not None and arr >= _GROWTH_ARR_USD and not early_label
     if big_arr:
         reasons.append(f"~${arr:,.0f} ARR/revenue")
 
@@ -132,21 +136,6 @@ def detect_stage_scope(deal: Deal) -> str | None:
         "Likely growth-stage (" + "; ".join(reasons) + ") — outside pre-seed/seed "
         "scope; score is indicative only"
     )
-
-
-def _max_money_near(text: str, keywords: tuple[str, ...], window: int = 25) -> float | None:
-    """Largest dollar amount within ``window`` chars of any keyword."""
-    low = text.lower()
-    best: float | None = None
-    for kw in keywords:
-        for m in re.finditer(re.escape(kw), low):
-            start = max(0, m.start() - window)
-            end = min(len(text), m.end() + window)
-            for mm in _MONEY_RE.finditer(text[start:end]):
-                amount = parse_money(mm.group(1), mm.group(2))
-                if amount is not None and (best is None or amount > best):
-                    best = amount
-    return best
 
 
 def _haystack(deal: Deal) -> str:

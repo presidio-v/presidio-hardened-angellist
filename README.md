@@ -145,6 +145,36 @@ is indicative only"*) instead of being given a misleading tier. The composite is
 still computed, but flagged as indicative. Exposed as `detect_stage_scope(deal)`
 and `Scorecard.scope_note`.
 
+Only contracted or recognised ARR counts (`Deal.arr`): pipeline, LOI, TAM,
+projected and target figures are not revenue, so "$900K contracted ARR and a
+$50M ARR pipeline" reads as $900K. A pre-seed or seed label stated in the invite
+takes precedence over the revenue heuristic.
+
+### Decision gate (`--gate`)
+
+`--gate FILE` checks each deal against the same LP decision-gate JSON the digest
+reads (`contrib/digest/gate-config.example.json`) and prints the verdicts next to
+the rubric score. Deterministic, from what the invite states:
+
+| Check | No when | Hard |
+|---|---|---|
+| `sector` | an avoid-list keyword (`sectors.keywords`) without an on-thesis one, in the subject, one-liner or top of the mail | yes |
+| `cap` | the post-money cap is above `valuation.cap_no_above_usd`; a pre-money cap counts as pre + round | yes |
+| `fees` | setup cost + one year of management fee, as a share of `limits.standard_ticket_usd`, is above `valuation.fees_no_above_pct`, or carry is above `standard_carry_max_pct` | yes |
+| `lead` | the lead's commitments this calendar year plus a standard ticket exceed `limits.per_lead_per_year_usd` (needs `--gate-portfolio CSV`; `lead_aliases` and `lead_groups` applied) | no |
+| `urgency` | the subject or body matches `urgency_patterns` | no |
+
+A fact the invite does not state is `open` (check the deal page), never a silent
+yes; a cap with no stated pre/post basis is `open` too, because extracted caps are
+noisy. A hard no caps the tier at **`Pass (gate)`** whatever the composite;
+`lead` and `urgency` are shown but do not cap it. The config is validated
+strictly and fails closed (exit 2 on a bad file).
+
+```bash
+angeltriage --imap --imap-folder al --gate ~/private/gate-config.json \
+  --gate-portfolio ~/private/data/angellist_investments.csv
+```
+
 ### Tuning the weights
 
 Weights live in `DEFAULT_WEIGHTS` and are overridable per call, or from a JSON
@@ -232,6 +262,15 @@ for result in triage_csv("deals.csv"):
 ---
 
 ## IMAP intake
+
+Messages that are not deal invites are skipped, never saved or notified: a
+relayed message ("New message from ..."), an investor or LP update, a newsletter
+or a closing notice, unless it carries a deal marker (the AngelList deal-room
+link, View/Pass on Deal, or stated pre/post-money terms). The sender of a
+"<Name> via AngelList" relay is taken as the syndicate lead and is never a
+founder candidate. Messages are fetched by IMAP UID, and each deal's source reads
+`imap:<folder>;UIDVALIDITY=<v>;UID=<uid>`; the notification adds the invite's
+subject, date and `Message-ID`, so the original can be found directly.
 
 `--imap` pulls deal emails straight from a mailbox (file syndicate emails into a
 folder, then poll it). It runs **wherever you run it** — your laptop or a server,

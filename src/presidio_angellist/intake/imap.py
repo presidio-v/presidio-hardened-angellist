@@ -53,10 +53,22 @@ class ImapConfig:
 
 @dataclass
 class FetchedMessage:
-    """A raw message pulled from IMAP."""
+    """A raw message pulled from IMAP.
+
+    ``uid`` is the IMAP UID (stable across sessions, unlike a sequence number);
+    together with ``folder`` and ``uidvalidity`` it names exactly one message.
+    """
 
     uid: str
     raw: bytes
+    folder: str = ""
+    uidvalidity: str | None = None
+
+    @property
+    def reference(self) -> str:
+        """``imap:<folder>;UIDVALIDITY=<v>;UID=<uid>`` (RFC 5092 style)."""
+        validity = f";UIDVALIDITY={self.uidvalidity}" if self.uidvalidity else ""
+        return f"imap:{self.folder}{validity};UID={self.uid}"
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -189,7 +201,10 @@ def fetch_imap(
         typ, _ = conn.select(config.folder, readonly=True)
         if typ != "OK":
             raise ImapError(f"could not open folder '{config.folder}'")
-        typ, data = conn.search(None, *_criteria(config))
+        uidvalidity = _uidvalidity(conn)
+        # UID SEARCH / UID FETCH: sequence numbers shift whenever a message is
+        # expunged, so they cannot be traced back to a message later.
+        typ, data = conn.uid("SEARCH", None, *_criteria(config))
         if typ != "OK":
             raise ImapError("IMAP search failed")
 
@@ -199,18 +214,34 @@ def fetch_imap(
 
         messages: list[FetchedMessage] = []
         for num in ids:
-            typ, msg_data = conn.fetch(num, "(RFC822)")
+            typ, msg_data = conn.uid("FETCH", num, "(RFC822)")
             if typ != "OK":
                 continue
             raw = _first_rfc822(msg_data)
             if raw is not None:
                 uid = num.decode() if isinstance(num, (bytes, bytearray)) else str(num)
-                messages.append(FetchedMessage(uid=uid, raw=raw))
+                messages.append(
+                    FetchedMessage(uid=uid, raw=raw, folder=config.folder, uidvalidity=uidvalidity)
+                )
         return messages
     except imaplib.IMAP4.error as exc:
         raise ImapError(f"IMAP error: {exc}") from exc
     finally:
         _safe_disconnect(conn)
+
+
+def _uidvalidity(conn: Any) -> str | None:
+    """The folder's UIDVALIDITY from the SELECT response, if the server sent it."""
+    try:
+        _, data = conn.response("UIDVALIDITY")
+    except Exception:  # noqa: BLE001 - optional metadata; a missing value is fine
+        return None
+    for item in data or []:
+        if isinstance(item, (bytes, bytearray)):
+            value = item.decode("ascii", "replace").strip()
+            if value.isdigit():
+                return value
+    return None
 
 
 def _safe_disconnect(conn: Any) -> None:
