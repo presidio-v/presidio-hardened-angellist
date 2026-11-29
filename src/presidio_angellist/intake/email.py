@@ -22,6 +22,11 @@ from presidio_angellist.models import Deal, Founder
 # plus at least this many of the economically meaningful fields.
 _MIN_SIGNAL_FIELDS = 2
 
+# Input bounds for the heuristic parser. Deal invites are a few KiB; anything
+# past these limits is ignored by the extractors.
+MAX_BODY_CHARS = 64 * 1024
+MAX_SUBJECT_CHARS = 1000
+
 _MONEY_RE = re.compile(
     r"\$\s*([\d][\d,]*(?:\.\d+)?)\s*([kKmMbB]|thousand|million|billion)?",
 )
@@ -249,6 +254,10 @@ def parse_email(
 ) -> Deal:
     """Parse an email source into a :class:`Deal` using deterministic heuristics."""
     subject, body, headers = _read_message(source)
+    # The heuristics below are regex scans; bound their input so one oversized
+    # message cannot monopolise the caller (the --watch loop in particular).
+    subject = subject[:MAX_SUBJECT_CHARS]
+    body = body[:MAX_BODY_CHARS]
     text = f"{subject}\n{body}".strip()
     sender = sender_name(headers.get("From"))
 
@@ -316,7 +325,9 @@ def _relay_lead(from_header: str | None) -> str | None:
     return sender_name(from_header)
 
 
-_SYNDICATE_NAME_RE = re.compile(r"\b([A-Z][\w&.-]*(?:\s+[A-Z][\w&.-]*){0,3})['’]s?\s+Syndicate\b")
+_SYNDICATE_NAME_RE = re.compile(
+    r"(?<![\w&.-])([A-Z][\w&.-]{0,40}(?:[ \t]+[A-Z][\w&.-]{0,40}){0,3})['’]s?\s+Syndicate\b"
+)
 
 
 def _non_founder_names(sender: str | None, body: str) -> set[str]:
@@ -482,7 +493,9 @@ def _extract_company(subject: str, body: str) -> str:
 
 # A company name: capitalized token(s), allowing internal & and - and digits.
 # Note: no internal '.', so a match stops at a sentence boundary ("Gamma. Great").
-_CO = r"[A-Z][A-Za-z0-9&-]*(?:[ ][A-Z][A-Za-z0-9&-]*){0,3}"
+# Each token starts only at a token boundary and is bounded, so a long run of
+# capitals costs linear time instead of a quadratic re-scan from every position.
+_CO = r"(?<![A-Za-z0-9&-])[A-Z][A-Za-z0-9&-]{0,40}(?:[ ][A-Z][A-Za-z0-9&-]{0,40}){0,3}"
 
 # High-precision body phrasings that name the company, tried in order.
 _COMPANY_BODY_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -514,7 +527,7 @@ def _company_from_body(body: str) -> str | None:
 
 
 # A person's name: capitalized words joined by single spaces, no trailing dot.
-_NAME = r"[A-Z][a-zA-Z'’-]+(?:[ ][A-Z][a-zA-Z'’-]+){0,2}"
+_NAME = r"(?<![a-zA-Z'’-])[A-Z][a-zA-Z'’-]{1,40}(?:[ ][A-Z][a-zA-Z'’-]{1,40}){0,2}"
 
 
 def _extract_lead(subject: str, body: str) -> str | None:

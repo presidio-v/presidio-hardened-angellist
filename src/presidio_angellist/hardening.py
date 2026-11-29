@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import math
 import re
 import socket
 import ssl
@@ -136,6 +137,15 @@ class SSRFError(requests.exceptions.RequestException):
     """
 
 
+# Special-use ranges the ipaddress predicates do not flag on every supported
+# Python: CGNAT shared space, the deprecated 6to4 relay anycast, IPv6 site-local.
+_EXTRA_BLOCKED = (
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("192.88.99.0/24"),
+    ipaddress.ip_network("fec0::/10"),
+)
+
+
 def _is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     """True for any address an enrichment fetch must never reach."""
     if ip.version == 6 and ip.ipv4_mapped is not None:
@@ -148,6 +158,7 @@ def _is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
         or ip.is_reserved
         or ip.is_multicast
         or ip.is_unspecified
+        or any(ip in net for net in _EXTRA_BLOCKED if net.version == ip.version)
     )
 
 
@@ -258,6 +269,20 @@ class RateLimiter:
 # ---------------------------------------------------------------------------
 
 
+def mail_tls_context() -> ssl.SSLContext:
+    """A verifying TLS context for the IMAP and SMTP connections.
+
+    ``imaplib`` and ``smtplib`` default to ``ssl._create_stdlib_context()``,
+    which checks neither the certificate chain nor the hostname, so the mailbox
+    credentials would go to any on-path peer. This context requires both.
+    """
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.check_hostname = True
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    return ctx
+
+
 class _TLSHardenedAdapter(HTTPAdapter):
     """Enforce TLS 1.2+, strong ciphers, and cert verification."""
 
@@ -283,25 +308,37 @@ class _TLSHardenedAdapter(HTTPAdapter):
 # Status codes worth retrying: transient server/throttling responses.
 _RETRY_STATUSES = frozenset({429, 502, 503, 504})
 
+# Ceiling for any single retry sleep. Retry-After comes from the remote site,
+# which may be hostile; an unbounded value would stall the caller indefinitely.
+MAX_RETRY_DELAY = 10.0
+
+_DELTA_SECONDS_RE = re.compile(r"[0-9]{1,6}")
+
 
 def _retry_after_seconds(response: requests.Response) -> float | None:
-    """Parse a ``Retry-After`` header (delta-seconds or HTTP-date)."""
+    """Parse a ``Retry-After`` header (delta-seconds or HTTP-date).
+
+    Never raises. The result is clamped to ``[0, MAX_RETRY_DELAY]``; a value
+    that is not plain ASCII delta-seconds or an HTTP-date returns ``None``.
+    """
     value = response.headers.get("Retry-After")
     if not value:
         return None
     value = value.strip()
-    if value.isdigit():
-        return float(value)
+    if _DELTA_SECONDS_RE.fullmatch(value):
+        return min(float(value), MAX_RETRY_DELAY)
     try:
         when = parsedate_to_datetime(value)
-    except (TypeError, ValueError):
+        if when is None:
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        delta = (when - datetime.now(timezone.utc)).total_seconds()
+    except (TypeError, ValueError, OverflowError):
         return None
-    if when is None:
+    if not math.isfinite(delta):
         return None
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=timezone.utc)
-    delta = (when - datetime.now(timezone.utc)).total_seconds()
-    return max(delta, 0.0)
+    return min(max(delta, 0.0), MAX_RETRY_DELAY)
 
 
 class HardenedSession(requests.Session):
@@ -427,7 +464,7 @@ class HardenedSession(requests.Session):
                     self._max_retries,
                     delay,
                 )
-                time.sleep(delay)
+                time.sleep(min(delay, MAX_RETRY_DELAY))
                 attempt += 1
                 continue
 

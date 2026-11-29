@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 from typing import Any
@@ -448,24 +449,36 @@ def _as_str(value: Any) -> str | None:
     return str(value)
 
 
+# No deal figure is near this; anything larger is model noise, and a huge int
+# would overflow float formatting in the scorecard.
+_MAX_DEAL_AMOUNT = 1e15
+
+
 def _as_number(value: Any) -> float | int | None:
-    """Coerce to a number, tolerating strings like '$1.5M' / '1,200,000'."""
+    """Coerce to a finite number below 1e15, tolerating strings like '$1.5M' / '1,200,000'."""
     if isinstance(value, bool) or value is None:
         return None
+    number: float | int
     if isinstance(value, (int, float)):
-        return value
-    if isinstance(value, str):
-        cleaned = value.strip().lower().replace(",", "").replace("$", "")
+        number = value
+    elif isinstance(value, str):
+        cleaned = value.strip().lower().replace(",", "").replace("$", "")[:40]
         mult = 1
         if cleaned.endswith("m"):
             mult, cleaned = 1_000_000, cleaned[:-1]
         elif cleaned.endswith("k"):
             mult, cleaned = 1_000, cleaned[:-1]
         try:
-            return float(cleaned) * mult
+            number = float(cleaned) * mult
         except ValueError:
             return None
-    return None
+    else:
+        return None
+    if isinstance(number, float) and not math.isfinite(number):
+        return None
+    if abs(number) >= _MAX_DEAL_AMOUNT:
+        return None
+    return number
 
 
 def _deal_from_dict(data: dict[str, Any], text: str, source: str | None) -> Deal:

@@ -118,6 +118,7 @@ security defaults with no changes to their calling code.
 | **0.7.3** | Security release: SSRF guard on every redirect hop, bounded reads, owner-only store |
 | **0.8.0** | Quarterly portfolio digest (`angeltriage digest`): vintage + aggregate PDFs, gate retro-check, advisor refresh with payload minimisation, scheduled runs |
 | **0.9.0** | Decision gate in triage (`--gate`): hard sector/cap/fee checks cap the tier; non-deal emails skipped; intake fixes (#69) |
+| **0.9.1** | Security release: IMAP/SMTP certificate verification, `--watch` per-message isolation, bounded `Retry-After`, linear-time intake regexes (2026-11-15 audit) |
 | **0.10.0** _(planned)_ | Pluggable enrichment providers (Crunchbase/Harmonic), deal-queue export |
 | _superseded_ | (pre-pivot 0.2/0.3: `AsyncAngelListClient`, cert pinning, Pydantic models, pagination — dropped with the API client) |
 
@@ -618,6 +619,25 @@ only afterwards, by hand.
   checks capping the tier at `Pass (gate)`; per-lead limit and urgency are shown only;
   bad config fails closed (exit 2)
 - Tests extended; ruff clean; version → 0.9.0
+
+### v0.9.1 — Security release (2026-11-29)
+
+Fixes the four medium findings of the 2026-11-15 security audit and four lows on the
+same paths.
+
+- IMAP and SMTP (implicit TLS and STARTTLS) use a verifying context
+  (`hardening.mail_tls_context()`: TLS 1.2+, `CERT_REQUIRED`, hostname check)
+- `--watch` isolates triage errors per message; failed messages are reported and
+  retried next run, not marked processed; IMAP socket timeout 60 s, post-connect
+  `OSError` → `ImapError`
+- `Retry-After` parsed strictly and capped at 10 s; unparseable enrichment URLs are
+  non-fatal
+- Company/name/syndicate regexes bounded per token and anchored at token starts; parser
+  input capped at 64 KiB body / 1000-char subject
+- SSRF guard blocks 100.64.0.0/10, 192.88.99.0/24, fec0::/10; CR/LF stripped from the
+  notification subject
+- Regression tests in `tests/test_audit_2026_11_15.py`, including loopback TLS servers
+  with an untrusted certificate; version → 0.9.1
 
 ## SDLC
 

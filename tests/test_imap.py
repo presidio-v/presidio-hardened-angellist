@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import imaplib
+import ssl
 from pathlib import Path
 
 import pytest
@@ -228,8 +229,9 @@ class TestPlaintextRefusal:
         monkeypatch.setenv("IMAP_ALLOW_INSECURE", "1")
         captured = {}
 
-        def fake_imap4(host: str, port: int):
+        def fake_imap4(host: str, port: int, timeout: float | None = None):
             captured["host"], captured["port"] = host, port
+            assert timeout is not None
             return object()
 
         monkeypatch.setattr("presidio_angellist.intake.imap.imaplib.IMAP4", fake_imap4)
@@ -240,14 +242,21 @@ class TestPlaintextRefusal:
     def test_ssl_factory_uses_imap4_ssl(self, monkeypatch: pytest.MonkeyPatch) -> None:
         captured = {}
 
-        def fake_ssl(host: str, port: int):
+        def fake_ssl(host: str, port: int, ssl_context=None, timeout: float | None = None):
             captured["host"], captured["port"] = host, port
+            captured["ctx"], captured["timeout"] = ssl_context, timeout
             return object()
 
         monkeypatch.setattr("presidio_angellist.intake.imap.imaplib.IMAP4_SSL", fake_ssl)
         make = _default_factory(_cfg(use_ssl=True, host="mail", port=993))
         make()
-        assert captured == {"host": "mail", "port": 993}
+        assert (captured["host"], captured["port"]) == ("mail", 993)
+        # imaplib's own default context verifies nothing; ours must verify both.
+        ctx = captured["ctx"]
+        assert ctx is not None
+        assert ctx.verify_mode == ssl.CERT_REQUIRED
+        assert ctx.check_hostname is True
+        assert captured["timeout"] is not None
 
 
 class TestTriageImap:

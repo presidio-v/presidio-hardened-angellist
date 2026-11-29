@@ -29,6 +29,8 @@ from email.utils import formatdate, make_msgid, parseaddr
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from presidio_angellist.hardening import mail_tls_context
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
@@ -109,7 +111,10 @@ def notify_config_from_env() -> NotifyConfig:
 
 def _format_subject(result: TriageResult) -> str:
     sc = result.scorecard
-    return f"[angeltriage] New deal: {result.deal.company} — {sc.tier} · {sc.composite}/100"
+    # The company name comes from the invite; a CR/LF in it would make the
+    # header assignment raise and stop the batch.
+    company = _one_line(result.deal.company)
+    return f"[angeltriage] New deal: {company} — {sc.tier} · {sc.composite}/100"
 
 
 def _one_line(text: str) -> str:
@@ -206,14 +211,9 @@ def send_notifications(config: NotifyConfig, results: list[TriageResult]) -> int
     if not results:
         return 0
     try:
-        smtp = (
-            smtplib.SMTP_SSL(config.host, config.port, timeout=30)
-            if config.use_ssl
-            else smtplib.SMTP(config.host, config.port, timeout=30)
-        )
-        with smtp:
+        with _open_smtp(config) as smtp:
             if not config.use_ssl:
-                smtp.starttls()
+                smtp.starttls(context=mail_tls_context())
             if config.user and config.password:
                 smtp.login(config.user, config.password)
             for result in results:
@@ -229,12 +229,10 @@ def send_notifications(config: NotifyConfig, results: list[TriageResult]) -> int
 
 
 def _open_smtp(config: NotifyConfig) -> smtplib.SMTP:
-    smtp = (
-        smtplib.SMTP_SSL(config.host, config.port, timeout=30)
-        if config.use_ssl
-        else smtplib.SMTP(config.host, config.port, timeout=30)
-    )
-    return smtp
+    """Open the SMTP connection; implicit TLS verifies the server certificate."""
+    if config.use_ssl:
+        return smtplib.SMTP_SSL(config.host, config.port, timeout=30, context=mail_tls_context())
+    return smtplib.SMTP(config.host, config.port, timeout=30)
 
 
 def send_plain(
@@ -262,7 +260,7 @@ def send_plain(
             )
         with _open_smtp(config) as smtp:
             if not config.use_ssl:
-                smtp.starttls()
+                smtp.starttls(context=mail_tls_context())
             if config.user and config.password:
                 smtp.login(config.user, config.password)
             smtp.send_message(msg)

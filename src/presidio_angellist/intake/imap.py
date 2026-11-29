@@ -23,10 +23,15 @@ import os
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from presidio_angellist.hardening import mail_tls_context
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 _log = logging.getLogger("presidio_angellist")
+
+# Socket timeout for every IMAP operation, so a stalled server cannot hang --watch.
+IMAP_TIMEOUT = 60.0
 
 
 class ImapError(RuntimeError):
@@ -137,7 +142,9 @@ def imap_config_from_env(
 def _default_factory(config: ImapConfig) -> Callable[[], Any]:
     def make() -> Any:
         if config.use_ssl:
-            return imaplib.IMAP4_SSL(config.host, config.port)
+            return imaplib.IMAP4_SSL(
+                config.host, config.port, ssl_context=mail_tls_context(), timeout=IMAP_TIMEOUT
+            )
         # Plaintext IMAP would send IMAP_USER/IMAP_PASSWORD in clear over the
         # network. Refuse unless the operator explicitly opts in.
         if not _env_bool("IMAP_ALLOW_INSECURE", default=False):
@@ -151,7 +158,7 @@ def _default_factory(config: ImapConfig) -> Callable[[], Any]:
             config.host,
             config.port,
         )
-        return imaplib.IMAP4(config.host, config.port)
+        return imaplib.IMAP4(config.host, config.port, timeout=IMAP_TIMEOUT)
 
     return make
 
@@ -226,6 +233,10 @@ def fetch_imap(
         return messages
     except imaplib.IMAP4.error as exc:
         raise ImapError(f"IMAP error: {exc}") from exc
+    except OSError as exc:
+        # A reset or timeout after connect is a transient mailbox failure, the
+        # same as a failed connect: report it as ImapError so --watch keeps polling.
+        raise ImapError(f"IMAP connection to {config.host}:{config.port} failed: {exc}") from exc
     finally:
         _safe_disconnect(conn)
 

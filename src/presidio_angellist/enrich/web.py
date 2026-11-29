@@ -82,7 +82,9 @@ def enrich_from_website(
     session = session or HardenedSession()
     try:
         resp = session.get(deal.website, timeout=timeout, stream=True)
-    except requests.exceptions.RequestException as exc:
+    except (requests.exceptions.RequestException, ValueError, OverflowError) as exc:
+        # ValueError covers a URL that does not parse (e.g. "https://[x/").
+        # Enrichment is best-effort and must never abort triage.
         _log.warning("presidio_angellist: enrichment fetch failed for %s -- %s", deal.website, exc)
         return deal
 
