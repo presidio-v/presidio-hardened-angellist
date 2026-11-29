@@ -4,7 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 0.8.x   | ✅ Yes (latest) |
+| 0.9.x   | ✅ Yes (latest) |
+| 0.8.x   | ✅ Yes |
 | 0.7.3   | ✅ Yes |
 | 0.7.0 – 0.7.2 | ⚠️ Upgrade to 0.7.3 — affected by the redirect-SSRF defect fixed in 0.7.3 (see below) |
 | 0.6.x   | ⚠️ Upgrade to 0.7.3 — same redirect-SSRF defect |

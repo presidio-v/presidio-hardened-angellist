@@ -557,7 +557,7 @@ explicitly opted in. See [SECURITY.md](SECURITY.md) for the full trust-boundary 
 - **Now / in flight** — OpenSSF hardening: governance and assurance documentation, Scorecard
   workflow, Bandit SAST, SBOM generation, an Atheris fuzz harness over the intake path, and
   the OpenSSF Best Practices badge (passing, then silver).
-- **Next** — `0.9.0`: pluggable enrichment providers (Crunchbase / Harmonic) behind a stable
+- **Next** — `0.10.0`: pluggable enrichment providers (Crunchbase / Harmonic) behind a stable
   interface, and deal-queue export.
 - **Later, under evaluation** — a migration mechanism for the SQLite deal store (needed
   before the schema changes; see [SEMVER.md](SEMVER.md#schemawire-stability)), broader
@@ -577,6 +577,7 @@ explicitly opted in. See [SECURITY.md](SECURITY.md) for the full trust-boundary 
 | **0.7.0** | Local/self-hosted LLM backend (OpenAI-compatible), SMTP deal notifications (`--notify`), exactly-once polling (`processed_messages`) |
 | **0.7.3** | Security release: SSRF guard on every redirect hop, bounded enrichment reads, owner-only deal store |
 | **0.8.0** | Quarterly portfolio digest (`angeltriage digest`): vintage and aggregate PDFs, gate retro-check, optional advisor refresh with payload minimisation, scheduled runs |
+| **0.9.0** | Decision gate in triage (`--gate`, `--gate-portfolio`); relayed messages and investor updates skipped as non-deals; contracted-ARR-only revenue; co-founder parsing; UID-based IMAP references |
 
 ---
 

@@ -11,6 +11,16 @@ Entries before `v0.6.0` are reconstructed from the git history and release tags;
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.9.0] — 2026-11-29
+
+Minor release: triage reads the digest's gate config (`--gate`) and stops treating
+relayed messages, investor updates and newsletters as deals. New `Deal` and
+`Scorecard` fields and the `Not a deal` / `Pass (gate)` tiers are additive; without
+`--gate` the rubric score of a real invite is unchanged except for the ARR and
+founder fixes below.
+
 ### Added
 
 - **Decision gate in triage** (`--gate FILE`, `--gate-portfolio CSV`,
@@ -318,7 +328,8 @@ Security-hardening release.
 
 - Initial scaffold: hardened HTTP session, project layout, CI.
 
-[Unreleased]: https://github.com/presidio-v/presidio-hardened-angellist/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/presidio-v/presidio-hardened-angellist/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/presidio-v/presidio-hardened-angellist/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/presidio-v/presidio-hardened-angellist/compare/v0.7.3...v0.8.0
 [0.7.3]: https://github.com/presidio-v/presidio-hardened-angellist/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/presidio-v/presidio-hardened-angellist/compare/v0.7.1...v0.7.2
