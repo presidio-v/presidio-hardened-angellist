@@ -13,6 +13,45 @@ Entries before `v0.6.0` are reconstructed from the git history and release tags;
 
 Nothing yet.
 
+## [0.9.1] — 2026-11-29
+
+Security release for the four medium findings of the 2026-11-15 audit (Cloudflare
+security-audit skill), plus four lows on the same paths. Upgrade if you use IMAP intake,
+`--watch` or `--notify`: every release since 0.6.0 sent the mailbox and SMTP passwords
+over TLS that did not check the server certificate.
+
+### Security
+
+- **IMAP and SMTP verify the server certificate and hostname.** `imaplib` and `smtplib`
+  default to a context that checks neither, so an on-path attacker with any self-signed
+  certificate received `IMAP_PASSWORD` and `ANGELTRIAGE_SMTP_PASSWORD`. `IMAP4_SSL`,
+  `SMTP_SSL` and `starttls()` now get `hardening.mail_tls_context()` (TLS 1.2+,
+  `CERT_REQUIRED`, `check_hostname`). A server whose certificate does not verify is now
+  refused; that is the intended break.
+- **One malformed email no longer stops `--watch`.** Triage errors are isolated per
+  message: logged by type, listed as `triage failed, will retry next run`, and the loop
+  continues. The message is not marked processed, so a transient cause (an LLM outage)
+  does not lose a deal. `message_identity` falls back to the content hash on any parse
+  error (1000-deep nested MIME raised `RecursionError`).
+- **`Retry-After` is bounded.** Delta-seconds are accepted only as 1–6 ASCII digits,
+  HTTP-dates never raise, and every retry sleep is capped at `MAX_RETRY_DELAY` (10 s).
+  A hostile site could previously stall a fetch for ~9.2e9 s or crash it with
+  `OverflowError`/`ValueError`. Enrichment also treats a URL that does not parse
+  (`https://[x/`) as a failed fetch, not a crash.
+- **Company-name heuristics run in linear time.** The `_CO`, `_NAME` and syndicate-name
+  patterns start only at a token boundary and bound each token at 41 characters; the
+  parser reads at most 64 KiB of body and 1000 characters of subject. A 20 KB line of
+  capitals took 12.5 s; a 1 MB one now takes milliseconds.
+
+### Fixed
+
+- IMAP operations have a 60 s socket timeout, and a reset or timeout after connect is an
+  `ImapError`, so `--watch` reports it and keeps polling instead of exiting or hanging.
+- A CR/LF in a company name no longer makes the notification subject raise `ValueError`.
+- The SSRF guard blocks `100.64.0.0/10` (CGNAT), `192.88.99.0/24` and `fec0::/10`.
+- Numbers from the LLM extractor must be finite and below 1e15; a 400-digit integer
+  used to overflow the scorecard's money formatting.
+
 ## [0.9.0] — 2026-11-29
 
 Minor release: triage reads the digest's gate config (`--gate`) and stops treating
@@ -328,7 +367,8 @@ Security-hardening release.
 
 - Initial scaffold: hardened HTTP session, project layout, CI.
 
-[Unreleased]: https://github.com/presidio-v/presidio-hardened-angellist/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/presidio-v/presidio-hardened-angellist/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/presidio-v/presidio-hardened-angellist/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/presidio-v/presidio-hardened-angellist/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/presidio-v/presidio-hardened-angellist/compare/v0.7.3...v0.8.0
 [0.7.3]: https://github.com/presidio-v/presidio-hardened-angellist/compare/v0.7.2...v0.7.3

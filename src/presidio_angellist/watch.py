@@ -46,18 +46,18 @@ class PollResult:
     results: list[TriageResult] = field(default_factory=list)
     new_results: list[TriageResult] = field(default_factory=list)  # the new_saved subset
     skipped: list[TriageResult] = field(default_factory=list)  # not deal invites; not saved
+    # "<reference> (<error type>)" per message whose triage raised; retried next run.
+    failed: list[str] = field(default_factory=list)
 
 
 def message_identity(raw: bytes) -> str:
     """Stable per-message id: the ``Message-ID`` header, else a content hash."""
+    content_hash = "sha256:" + hashlib.sha256(raw).hexdigest()
     try:
-        msg = message_from_bytes(raw, policy=policy.default)
-        mid = msg.get("Message-ID")
-        if mid:
-            return str(mid).strip()
-    except (ValueError, TypeError):  # pragma: no cover - defensive
-        pass
-    return "sha256:" + hashlib.sha256(raw).hexdigest()
+        mid = message_from_bytes(raw, policy=policy.default).get("Message-ID")
+    except Exception:  # noqa: BLE001 - hostile MIME (RecursionError) falls back to the hash
+        return content_hash
+    return str(mid).strip() if mid else content_hash
 
 
 def poll_once(
@@ -89,15 +89,26 @@ def poll_once(
             seen.add(ident)
             continue
         seen.add(ident)
-        triaged = triage_email(
-            msg.raw,
-            source_name=msg.reference,
-            enrich=enrich,
-            memo=memo,
-            llm=llm,
-            config=config,
-            gate=gate,
-        )
+        try:
+            triaged = triage_email(
+                msg.raw,
+                source_name=msg.reference,
+                enrich=enrich,
+                memo=memo,
+                llm=llm,
+                config=config,
+                gate=gate,
+            )
+        except Exception as exc:  # noqa: BLE001 - one bad message must not stop the loop
+            # Log the type only: the message text is untrusted and may carry PII.
+            _log.warning(
+                "presidio_angellist: skipping message %s -- %s", msg.uid, type(exc).__name__
+            )
+            # Not marked processed: a transient cause (an LLM or network outage)
+            # must not lose a real deal, so the next run retries it. Within this
+            # session ``seen`` already stops a retry on every cycle.
+            result.failed.append(f"{msg.reference} ({type(exc).__name__})")
+            continue
         if not triaged.is_deal:
             # Relayed messages, investor updates, newsletters: record that the
             # message was handled, but never save or notify it as a deal.

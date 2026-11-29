@@ -4,11 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 0.9.x   | ✅ Yes (latest) |
-| 0.8.x   | ✅ Yes |
-| 0.7.3   | ✅ Yes |
-| 0.7.0 – 0.7.2 | ⚠️ Upgrade to 0.7.3 — affected by the redirect-SSRF defect fixed in 0.7.3 (see below) |
-| 0.6.x   | ⚠️ Upgrade to 0.7.3 — same redirect-SSRF defect |
+| 0.9.1   | ✅ Yes (latest) |
+| 0.6.0 – 0.9.0 | ⚠️ Upgrade to 0.9.1 — IMAP and SMTP did not verify the server certificate (see below); 0.6.x – 0.7.2 also carry the redirect-SSRF defect fixed in 0.7.3 |
 | 0.5.x   | ⚠️ Superseded — upgrade to 0.7.x (SSRF + CVE fixes) |
 | 0.4.x   | ⚠️ Superseded — upgrade to 0.7.x |
 | 0.3.x   | ⚠️ Superseded — upgrade to 0.7.x |
@@ -270,6 +267,13 @@ were fixed in **0.7.3**; the [CHANGELOG](CHANGELOG.md) entry for that release li
 Two findings are process rather than code and are tracked openly: the OpenSSF Code-Review
 score reflects historical merges that predate the current two-person review gate, and
 secret-scanning push protection.
+
+A second review on **2026-11-15** (Cloudflare security-audit skill, two passes, sandboxed)
+against commit `9c6b00e` returned 4 medium and 8 low findings. The mediums are IMAP/SMTP
+TLS without certificate verification, a malformed email stopping the `--watch` loop, an
+unbounded `Retry-After` sleep, and quadratic company-name regexes; all four, and the
+CGNAT SSRF range, watch-loop socket error, and subject-newline lows, are fixed in
+**0.9.1**. The remaining lows are tracked in the audit response.
 
 The full report is retained privately under `third-party-audits/` and is available to
 downstream integrators on request. The assurance argument it tested, and the correction it

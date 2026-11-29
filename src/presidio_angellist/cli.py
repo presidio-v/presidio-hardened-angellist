@@ -422,6 +422,8 @@ def _run_watch(args: argparse.Namespace) -> int:
             print(f"    + {r.deal.company}  [{r.scorecard.tier} · {r.scorecard.composite}]")
         for r in res.skipped:
             print(f"    - not a deal ({r.deal.not_a_deal}): {(r.deal.subject or '')[:80]}")
+        for ref in res.failed:
+            print(f"    ! triage failed, will retry next run: {ref}", file=sys.stderr)
         if args.notify and res.new_results and _send_notifications(res.new_results) != 0:
             notify_failed = True
 

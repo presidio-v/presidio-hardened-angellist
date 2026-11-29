@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ssl
 from email.utils import parsedate_to_datetime
 
 import pytest
@@ -48,14 +49,23 @@ def _set_env(monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
         monkeypatch.setenv(key, val)
 
 
+def _assert_verifying(ctx) -> None:
+    # smtplib's own default context verifies nothing; ours must verify both.
+    assert ctx is not None
+    assert ctx.verify_mode == ssl.CERT_REQUIRED
+    assert ctx.check_hostname is True
+
+
 class _FakeSMTP:
     """Records send_message / login calls; usable as a context manager."""
 
     instances: list[_FakeSMTP] = []
 
-    def __init__(self, host: str, port: int, timeout: int = 0) -> None:
+    def __init__(self, host: str, port: int, timeout: int = 0, context=None) -> None:
         self.host = host
         self.port = port
+        self.context = context
+        self.tls_context = None
         self.sent: list = []
         self.logged_in: tuple | None = None
         self.started_tls = False
@@ -67,8 +77,9 @@ class _FakeSMTP:
     def __exit__(self, *exc: object) -> None:
         pass
 
-    def starttls(self) -> None:
+    def starttls(self, context=None) -> None:
         self.started_tls = True
+        self.tls_context = context
 
     def login(self, user: str, password: str) -> None:
         self.logged_in = (user, password)
@@ -168,6 +179,7 @@ class TestSendNotifications:
         assert len(smtp.sent) == 2
         assert smtp.logged_in == ("u", "p")
         assert smtp.started_tls is False
+        _assert_verifying(smtp.context)
 
     def test_starttls_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _FakeSMTP.instances.clear()
@@ -175,6 +187,7 @@ class TestSendNotifications:
         cfg = NotifyConfig(host="h", port=587, sender="from@x", recipients=["a@x"], use_ssl=False)
         send_notifications(cfg, [_result("A")])
         assert _FakeSMTP.instances[0].started_tls is True
+        _assert_verifying(_FakeSMTP.instances[0].tls_context)
 
     def test_empty_is_noop(self) -> None:
         cfg = NotifyConfig(host="h", port=465, sender="from@x", recipients=["a@x"])
