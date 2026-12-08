@@ -639,6 +639,25 @@ same paths.
 - Regression tests in `tests/test_audit_2026_11_15.py`, including loopback TLS servers
   with an untrusted certificate; version → 0.9.1
 
+### Next release — open requirements (planned)
+
+- **LLM-extracted website is not validated.** Found in the 2026-12-06 daily run: the
+  model returned `portal.angellist.com/l/dr/…` as the company website, and `--enrich`
+  failed with "No scheme supplied". The email parser's `_pick_website` rejects
+  scheme-less URLs and `_SKIP_HOSTS` (AngelList, Wellfound, LinkedIn, X), but
+  `llm.py` (`website=_as_str(data.get("website"))`) bypasses both checks.
+  Requirements:
+  - pass the LLM value through the same check as `_pick_website`: reject skip-list
+    hosts and fall back to the parser's pick or `None`
+  - accept only `http(s)` URLs; add `https://` to a bare host only after the
+    skip-list check
+  - the store's dedup key uses the website domain, so an AngelList portal link must
+    never become a deal's website: two unrelated deals would share the key
+  - regression tests for a scheme-less value, an AngelList portal link and a valid
+    company site
+- The five lows of the 2026-11-15 audit (runbooks
+  `audits/security-audit/presidio-hardened-angellist/2026-11-15/RESPONSE.md`)
+
 ## SDLC
 
 These requirements are delivered under the family-wide Presidio SDLC:
