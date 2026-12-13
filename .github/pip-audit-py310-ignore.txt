@@ -1,5 +1,5 @@
 # Advisories pip-audit may ignore on the Python 3.10 CI leg only.
-# filelock 4.2.1 fixes these but requires Python 3.11, so 3.10 resolves 4.1.0.
+# filelock 4.2.1 and later fix these but require Python 3.11, so 3.10 resolves 4.1.0.
 # filelock is dev-only here (pip-audit -> cachecontrol[filecache]) and never ships
 # with the package; 3.11+ legs get 4.2.x and audit it with nothing ignored.
 # Delete this file when Python 3.10 support is dropped.
@@ -22,3 +22,30 @@ CVE-2026-112938
 CVE-2026-112939
 CVE-2026-112940
 CVE-2026-112941
+CVE-2026-144333
+CVE-2026-144334
+CVE-2026-144335
+CVE-2026-144336
+CVE-2026-144338
+CVE-2026-144339
+CVE-2026-144340
+CVE-2026-144342
+CVE-2026-144352
+CVE-2026-144353
+CVE-2026-144381
+CVE-2026-144382
+CVE-2026-144383
+CVE-2026-144384
+CVE-2026-144385
+CVE-2026-144386
+CVE-2026-144387
+CVE-2026-144388
+CVE-2026-144389
+CVE-2026-144391
+CVE-2026-144392
+CVE-2026-144393
+CVE-2026-144394
+CVE-2026-144395
+CVE-2026-144403
+CVE-2026-144404
+CVE-2026-144405
